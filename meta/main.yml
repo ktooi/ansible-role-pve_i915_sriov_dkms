@@ -6,12 +6,12 @@ galaxy_info:
   author: ktooi
   description: Install and configure i915-sriov-dkms for Proxmox VE.
   license: "license (MIT)"
-  min_ansible_version: "2.0"
+  min_ansible_version: "2.15"
   platforms:
     - name: Debian
       versions:
-        - 'buster'    # 10
-        - 'bullseye'  # 11
+        - bookworm
+        - trixie
   galaxy_tags:
     - proxmox
     - pve

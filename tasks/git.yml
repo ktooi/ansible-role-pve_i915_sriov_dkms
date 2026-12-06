@@ -1,0 +1,97 @@
+---
+- name: Check ownership of the DKMS source tree
+  ansible.builtin.command:
+    argv:
+      - dpkg-query
+      - --search
+      - "/usr/src/i915-sriov-dkms-{{ pve_i915_sriov_dkms_pkg_ver }}/dkms.conf"
+  register: __pve_i915_sriov_dkms_owner
+  changed_when: false
+  failed_when: __pve_i915_sriov_dkms_owner.rc not in [0, 1]
+  check_mode: false
+
+- name: Protect package-managed sources when switching methods
+  ansible.builtin.assert:
+    that: __pve_i915_sriov_dkms_owner.rc == 1
+    fail_msg: Remove the installed .deb before using Git for the same release.
+
+- name: Check out i915-sriov-dkms
+  ansible.builtin.git:
+    repo: "{{ pve_i915_sriov_dkms_git_repo }}"
+    dest: "{{ pve_i915_sriov_dkms_dest_dir }}"
+    version: "{{ pve_i915_sriov_dkms_git_version }}"
+    force: "{{ pve_i915_sriov_dkms_force_git_clone }}"
+  register: __pve_i915_sriov_dkms_checkout
+
+- name: Read the upstream DKMS configuration
+  ansible.builtin.slurp:
+    src: "{{ pve_i915_sriov_dkms_conf_file }}"
+  register: __pve_i915_sriov_dkms_conf
+  when: not ansible_check_mode or __pve_i915_sriov_dkms_checkout.before is not none
+
+- name: Make a custom checkout path available to DKMS
+  ansible.builtin.file:
+    path: "/usr/src/i915-sriov-dkms-{{ pve_i915_sriov_dkms_pkg_ver }}"
+    src: "{{ pve_i915_sriov_dkms_dest_dir }}"
+    state: link
+  when: pve_i915_sriov_dkms_dest_dir != '/usr/src/i915-sriov-dkms-' ~ pve_i915_sriov_dkms_pkg_ver
+
+- name: Create the patch directory
+  ansible.builtin.file:
+    path: "{{ pve_i915_sriov_dkms_patch_dir }}"
+    state: directory
+    mode: "0755"
+  when: pve_i915_sriov_dkms_patches | length > 0
+
+- name: Copy DKMS patches
+  ansible.builtin.copy:
+    src: "{{ item.file }}"
+    dest: "{{ pve_i915_sriov_dkms_patch_dir }}/{{ item.file }}"
+    mode: "0644"
+  loop: "{{ pve_i915_sriov_dkms_patches }}"
+  register: __pve_i915_sriov_dkms_patch_files
+
+# Older upstream revisions contain package placeholders. Expand those in a
+# release-specific DKMS override so Git keeps a clean working tree.
+- name: Configure release-specific DKMS overrides
+  ansible.builtin.blockinfile:
+    path: "/etc/dkms/i915-sriov-dkms-{{ pve_i915_sriov_dkms_pkg_ver }}.conf"
+    marker: "# {mark} ANSIBLE MANAGED i915-sriov-dkms"
+    block: |
+      {% if override_config %}
+      {{ effective_config }}
+      {% endif %}
+      {% for patch in pve_i915_sriov_dkms_patches %}
+      PATCH[{{ loop.index0 }}]={{ patch.file | quote }}
+      PATCH_MATCH[{{ loop.index0 }}]={{ patch.match | quote }}
+      {% endfor %}
+    state: "{{ 'present' if override_config or pve_i915_sriov_dkms_patches else 'absent' }}"
+    create: true
+    mode: "0644"
+  vars:
+    upstream_config: "{{ __pve_i915_sriov_dkms_conf.content | default('') | b64decode | trim }}"
+    effective_config: >-
+      {{ upstream_config | regex_replace('(?m)^PACKAGE_NAME=.*$', 'PACKAGE_NAME="i915-sriov-dkms"')
+                         | regex_replace('(?m)^PACKAGE_VERSION=.*$', 'PACKAGE_VERSION="' ~ pve_i915_sriov_dkms_pkg_ver ~ '"') }}
+    override_config: "{{ upstream_config != effective_config or pve_i915_sriov_dkms_conf_file != pve_i915_sriov_dkms_dest_dir ~ '/dkms.conf' }}"
+
+- name: Identify the source revision and patches for this build
+  ansible.builtin.set_fact:
+    __pve_i915_sriov_dkms_build_id: |
+      {{ __pve_i915_sriov_dkms_checkout.after }}
+      {{ pve_i915_sriov_dkms_pkg_ver }}
+      {{ __pve_i915_sriov_dkms_conf.content | default('') | hash('sha256') }}
+      {% for patch in __pve_i915_sriov_dkms_patch_files.results %}
+      {{ patch.item.file }} {{ patch.item.match }} {{ patch.checksum }}
+      {% endfor %}
+
+- name: Read the signature of the last successful Git build for this kernel
+  ansible.builtin.stat:
+    path: "{{ pve_i915_sriov_dkms_dest_dir }}/.git/role-build-{{ pve_i915_sriov_dkms_kern_ver }}"
+    checksum_algorithm: sha256
+  register: __pve_i915_sriov_dkms_build_stamp
+
+- name: Check whether the installed Git build needs updating
+  ansible.builtin.set_fact:
+    __pve_i915_sriov_dkms_build_changed: >-
+      {{ __pve_i915_sriov_dkms_build_stamp.stat.checksum | default('') != __pve_i915_sriov_dkms_build_id | hash('sha256') }}

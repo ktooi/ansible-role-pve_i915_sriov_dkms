@@ -1,0 +1,32 @@
+---
+- name: Look for a Git checkout in the package's source directory
+  ansible.builtin.stat:
+    path: "/usr/src/i915-sriov-dkms-{{ pve_i915_sriov_dkms_pkg_ver }}/.git"
+  register: __pve_i915_sriov_dkms_packaged_checkout
+
+- name: Protect Git sources when switching methods
+  ansible.builtin.assert:
+    that: not __pve_i915_sriov_dkms_packaged_checkout.stat.exists
+    fail_msg: Remove the manual DKMS registration and move the checkout before installing the .deb for the same release.
+
+- name: Clear role-managed DKMS overrides from earlier manual builds
+  ansible.builtin.blockinfile:
+    path: "/etc/dkms/i915-sriov-dkms-{{ pve_i915_sriov_dkms_pkg_ver }}.conf"
+    marker: "# {mark} ANSIBLE MANAGED i915-sriov-dkms"
+    state: absent
+    create: true
+    mode: "0644"
+
+- name: Download the upstream release package
+  ansible.builtin.get_url:
+    url: "{{ pve_i915_sriov_dkms_deb_url }}"
+    dest: "/var/cache/apt/archives/i915-sriov-dkms_{{ pve_i915_sriov_dkms_pkg_ver }}_amd64.deb"
+    checksum: "{{ pve_i915_sriov_dkms_deb_checksum }}"
+    mode: "0644"
+  register: __pve_i915_sriov_dkms_deb
+
+- name: Install the release package
+  ansible.builtin.apt:
+    deb: "{{ __pve_i915_sriov_dkms_deb.dest }}"
+  when: not ansible_check_mode or not __pve_i915_sriov_dkms_deb.changed
+  notify: reboot

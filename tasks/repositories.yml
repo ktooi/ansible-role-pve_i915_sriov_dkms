@@ -1,0 +1,61 @@
+---
+- name: Migrate the role's original Debian entries
+  ansible.builtin.lineinfile:
+    path: "/etc/apt/sources.list.d/{{ pve_i915_sriov_dkms_repo_filename }}.list"
+    line: "deb {{ item.uri }} {{ ansible_facts['distribution_release'] }} {{ item.component }}"
+    state: absent
+  loop: "{{ __pve_i915_sriov_dkms_apt_sources }}"
+  loop_control:
+    label: "{{ item.component }}"
+  register: __pve_i915_sriov_dkms_legacy_sources
+
+- name: Preserve custom one-line APT source definitions
+  ansible.builtin.lineinfile:
+    path: "/etc/apt/sources.list.d/{{ pve_i915_sriov_dkms_repo_filename }}.list"
+    line: "{{ item.line }}"
+    create: true
+    mode: "0644"
+  loop: "{{ __pve_i915_sriov_dkms_apt_sources }}"
+  loop_control:
+    label: "{{ item.component }}"
+  when: item.line != 'deb ' ~ item.uri ~ ' ' ~ ansible_facts['distribution_release'] ~ ' ' ~ item.component
+  register: __pve_i915_sriov_dkms_custom_sources
+
+- name: Read configured APT package indexes
+  ansible.builtin.command:
+    argv:
+      - apt-get
+      - indextargets
+      - --no-release-info
+      - --format
+      - "$(SOURCESENTRY) $(BASE_URI) $(COMPONENT)"
+      - "Created-By: Packages"
+  changed_when: false
+  check_mode: false
+  register: __pve_i915_sriov_dkms_indexes
+
+- name: Enable missing Debian components in deb822 format
+  ansible.builtin.deb822_repository:
+    name: "{{ source_name }}"
+    types: [deb]
+    uris: "{{ item.uri }}"
+    suites: "{{ ansible_facts['distribution_release'] }}"
+    components: "{{ item.component }}"
+    state: "{{ 'present' if item.line == standard_line and not other_indexes else 'absent' }}"
+  vars:
+    source_name: "{{ pve_i915_sriov_dkms_repo_filename }}-i915-{{ item.component }}"
+    standard_line: "deb {{ item.uri }} {{ ansible_facts['distribution_release'] }} {{ item.component }}"
+    index_suffix: " {{ item.uri | regex_replace('/$', '') }}/dists/{{ ansible_facts['distribution_release'] }}/ {{ item.component }}"
+    other_indexes: >-
+      {{ __pve_i915_sriov_dkms_indexes.stdout_lines
+         | reject('match', '/etc/apt/sources.list.d/' ~ (source_name | regex_escape) ~ '\.sources:')
+         | select('search', (index_suffix | regex_escape) ~ '$') | list }}
+  loop: "{{ __pve_i915_sriov_dkms_apt_sources }}"
+  loop_control:
+    label: "{{ item.component }}"
+  register: __pve_i915_sriov_dkms_sources
+
+- name: Refresh the APT cache after source changes
+  ansible.builtin.apt:
+    update_cache: true
+  when: __pve_i915_sriov_dkms_sources.changed or __pve_i915_sriov_dkms_legacy_sources.changed or __pve_i915_sriov_dkms_custom_sources.changed
