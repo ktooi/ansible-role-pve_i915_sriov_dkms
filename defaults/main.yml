@@ -1,17 +1,16 @@
 ---
-pve_i915_sriov_dkms_kern_ver: "{{ ansible_kernel }}"
+pve_i915_sriov_dkms_kern_ver: "{{ ansible_facts['kernel'] }}"
 
 # Force flags
 pve_i915_sriov_dkms_force: false
-# pve_i915_sriov_dkms_force_git_clone: "{{ pve_i915_sriov_dkms_force }}"
 pve_i915_sriov_dkms_force_git_clone: true
 pve_i915_sriov_dkms_force_dkms_install: "{{ pve_i915_sriov_dkms_force }}"
 pve_i915_sriov_dkms_force_download_adlp_dmc: "{{ pve_i915_sriov_dkms_force }}"
 
 # Assert Kernel Version
 pve_i915_sriov_dkms_assert_kernel_ver: "{{ pve_i915_sriov_dkms_kern_ver.split('.')[0:2] | join('.') }}"
-pve_i915_sriov_dkms_assert_min_kernel_ver: "6.17"
-pve_i915_sriov_dkms_assert_max_kernel_ver: "7.0"
+pve_i915_sriov_dkms_assert_min_kernel_ver: "6.18"
+pve_i915_sriov_dkms_assert_max_kernel_ver: "7.3"
 
 # Configure sysfs parameters
 pve_i915_sriov_dkms_sysfs_file: "/etc/sysfs.d/i915-sriov-dkms.conf"
@@ -29,32 +28,32 @@ pve_i915_sriov_dkms_pf_pci_addr: "{{ pve_i915_sriov_dkms_sysfs_device_path | bas
 pve_i915_sriov_dkms_vf_pci_kernel_pattern: "{{ pve_i915_sriov_dkms_pf_pci_addr | regex_replace('\\.0$', '.[1-' ~ pve_i915_sriov_dkms_max_vfs ~ ']') }}"
 
 # Configure dkms and i915-sriov-dkms parameters
-pve_i915_sriov_dkms_pkg_ver: "2026.05.06"
+pve_i915_sriov_dkms_install_method: git
+pve_i915_sriov_dkms_pkg_ver: "2026.11.26"
 pve_i915_sriov_dkms_git_repo: "https://github.com/strongtz/i915-sriov-dkms.git"
-## Workaround: https://github.com/strongtz/i915-sriov-dkms/issues/174
-## pve_i915_sriov_dkms_git_version: "HEAD"
-#pve_i915_sriov_dkms_git_version: "d2b3b6e374c2f1799fb5bc07aad1f4ed5d058919"
-pve_i915_sriov_dkms_git_version: "b79661e"
+pve_i915_sriov_dkms_git_version: "{{ pve_i915_sriov_dkms_pkg_ver }}"
+pve_i915_sriov_dkms_deb_url: "https://github.com/strongtz/i915-sriov-dkms/releases/download/{{ pve_i915_sriov_dkms_pkg_ver }}/i915-sriov-dkms_{{ pve_i915_sriov_dkms_pkg_ver }}_amd64.deb"
+pve_i915_sriov_dkms_deb_checksum: "sha256:42ede90b40f9c1526f69ef09d067af727a7cf748f98c02642dfcbb237139d58b"
 pve_i915_sriov_dkms_dest_dir: "/usr/src/i915-sriov-dkms-{{ pve_i915_sriov_dkms_pkg_ver }}"
 pve_i915_sriov_dkms_conf_file: "{{ pve_i915_sriov_dkms_dest_dir }}/dkms.conf"
 # dkms patches
 pve_i915_sriov_dkms_patch_dir: "{{ pve_i915_sriov_dkms_dest_dir }}/patches"
-#pve_i915_sriov_dkms_patches:
-#  - description: "https://github.com/strongtz/i915-sriov-dkms/pull/159"
-#    file: ef3b15b9942ac4def753a5e3c5f10d4a8b628336.patch
-#    match: '6\.5\.((\d{3,}|[2-9]\d|1[4-9])-\d+|13-(\d{2,}|[5-9]))-pve'
+pve_i915_sriov_dkms_patches: []
 
 # apt repository parameters
 pve_i915_sriov_dkms_repo_non_free_firmware_url: "http://deb.debian.org/debian"
-pve_i915_sriov_dkms_repo_non_free_firmware: "deb {{ pve_i915_sriov_dkms_repo_non_free_firmware_url }} {{ ansible_distribution_release }} non-free-firmware"
+pve_i915_sriov_dkms_repo_non_free_firmware: "deb {{ pve_i915_sriov_dkms_repo_non_free_firmware_url }} {{ ansible_facts['distribution_release'] }} non-free-firmware"
 pve_i915_sriov_dkms_repo_non_free_driver_url: "http://deb.debian.org/debian"
-pve_i915_sriov_dkms_repo_non_free_driver: "deb {{ pve_i915_sriov_dkms_repo_non_free_driver_url }} {{ ansible_distribution_release }} non-free"
+pve_i915_sriov_dkms_repo_non_free_driver: "deb {{ pve_i915_sriov_dkms_repo_non_free_driver_url }} {{ ansible_facts['distribution_release'] }} non-free"
 pve_i915_sriov_dkms_repo_filename: "non-free"
 
 pve_i915_sriov_dkms_adlp_dmc_url: "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/i915/adlp_dmc.bin"
 pve_i915_sriov_dkms_adlp_dmc_dest: "/lib/firmware/i915/adlp_dmc.bin"
 
-# grub parameters
+# Boot configuration
+pve_i915_sriov_dkms_bootloader: grub
+pve_i915_sriov_dkms_cmdline_file: "/etc/kernel/cmdline"
+pve_i915_sriov_dkms_reboot: true
 pve_i915_sriov_dkms_grub_config: "/etc/default/grub"
 pve_i915_sriov_dkms_grub_params:
   - name: quiet
@@ -65,6 +64,6 @@ pve_i915_sriov_dkms_grub_params:
   - name: i915.enable_guc
     value: "3"
   - name: i915.max_vfs
-    value: "7"
+    value: "{{ pve_i915_sriov_dkms_max_vfs }}"
   - name: module_blacklist
     value: "xe"

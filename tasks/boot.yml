@@ -1,0 +1,22 @@
+---
+- name: Read the host boot configuration
+  ansible.builtin.slurp:
+    src: "{{ pve_i915_sriov_dkms_grub_config if pve_i915_sriov_dkms_bootloader == 'grub' else pve_i915_sriov_dkms_cmdline_file }}"
+  register: __pve_i915_sriov_dkms_boot
+
+- name: Configure kernel parameters
+  ansible.builtin.lineinfile:
+    path: "{{ __pve_i915_sriov_dkms_boot.source }}"
+    regexp: "{{ line_pattern }}"
+    line: >-
+      {{ __pve_i915_sriov_dkms_boot.content | b64decode
+         | pve_i915_sriov_dkms_boot_line(pve_i915_sriov_dkms_bootloader, line_pattern, pve_i915_sriov_dkms_grub_params) }}
+  vars:
+    grub_line: '^[ \t]*(?:export[ \t]+)?GRUB_CMDLINE_LINUX_DEFAULT='
+    systemd_line: '^(?![ \t]*#)[ \t]*\S'
+    line_pattern: "{{ grub_line if pve_i915_sriov_dkms_bootloader == 'grub' else systemd_line }}"
+  notify:
+    - update-grub
+    - update-initramfs
+    - refresh Proxmox boot configuration
+    - reboot

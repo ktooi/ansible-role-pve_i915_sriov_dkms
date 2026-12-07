@@ -1,7 +1,15 @@
 ---
-# 変数の初期値を定義する。
 - name: Include role variables
   ansible.builtin.include_tasks: variables.yml
+
+- name: Validate installation options
+  ansible.builtin.assert:
+    that:
+      - pve_i915_sriov_dkms_install_method in ['git', 'deb']
+      - pve_i915_sriov_dkms_bootloader in ['grub', 'systemd-boot']
+      - pve_i915_sriov_dkms_install_method == 'git' or ansible_facts['architecture'] == 'x86_64'
+      - pve_i915_sriov_dkms_install_method == 'git' or pve_i915_sriov_dkms_patches | length == 0
+    fail_msg: Select git or deb on a GRUB or systemd-boot host. The release .deb requires amd64. Local patches require git.
 
 # Kernel version check
 - name: Assert kernel version
@@ -21,6 +29,12 @@
   register: __i915_device_link_path
   when: pve_i915_sriov_dkms_sysfs_device_path is not defined
 
+- name: Check that the i915 physical function is unambiguous
+  ansible.builtin.assert:
+    that: __i915_device_link_path.matched == 1
+    fail_msg: Set pve_i915_sriov_dkms_sysfs_device_path to the iGPU physical function path relative to /sys.
+  when: pve_i915_sriov_dkms_sysfs_device_path is not defined
+
 - name: Get i915 device path (2/3)
   ansible.builtin.stat:
     path: "{{ __i915_device_link_path.files[0].path }}"
@@ -36,7 +50,7 @@
   ansible.builtin.slurp:
     src: "/sys/{{ pve_i915_sriov_dkms_sysfs_device_path }}/device"
   register: __pve_i915_sriov_dkms_vf_device_id
-  when: pve_i915_sriov_dkms_block_vfs
+  when: pve_i915_sriov_dkms_block_vfs | bool
 
 - name: Ensure vfio-pci loads for host-side VF blocking
   ansible.builtin.lineinfile:
@@ -50,7 +64,7 @@
     - update-initramfs
     - reboot
   become: true
-  when: pve_i915_sriov_dkms_block_vfs
+  when: pve_i915_sriov_dkms_block_vfs | bool
 
 - name: Configure udev to bind i915 VFs to vfio-pci
   ansible.builtin.template:
@@ -63,209 +77,106 @@
     - update-initramfs
     - reboot
   become: true
-  when: pve_i915_sriov_dkms_block_vfs
+  when: pve_i915_sriov_dkms_block_vfs | bool
 
-- name: Install kernel headers
+- name: Install matching kernel headers and build dependencies
   ansible.builtin.apt:
-    name: "{{ pve_i915_sriov_dkms_header_pkg }}"
+    name: "{{ [pve_i915_sriov_dkms_header_pkg, 'python3-debian', method_dependency] + pve_i915_sriov_dkms_pkgs }}"
     state: present
-  become: true
-
-- name: Install require packages
-  ansible.builtin.apt:
-    name: "{{ pve_i915_sriov_dkms_pkgs | list }}"
-    state: present
-  become: true
-
-- name: ensure the repository has been added
-  ansible.builtin.apt_repository:
-    repo: "{{ pve_i915_sriov_dkms_repo_non_free_firmware }}"
-    state: present
-    filename: "{{ pve_i915_sriov_dkms_repo_filename }}"
-  become: true
-
-- name: ensure the repository has been added
-  ansible.builtin.apt_repository:
-    repo: "{{ pve_i915_sriov_dkms_repo_non_free_driver }}"
-    state: present
-    filename: "{{ pve_i915_sriov_dkms_repo_filename }}"
-  become: true
-
-- name: Install require packages
-  ansible.builtin.apt:
-    name: "{{ pve_i915_sriov_dkms_non_free_pkgs | list }}"
-    state: present
-  become: true
-
-#- name: Install require packages
-#  ansible.builtin.get_url:
-#    url: "{{ pve_i915_sriov_dkms_adlp_dmc_url }}"
-#    dest: "{{ pve_i915_sriov_dkms_adlp_dmc_dest }}"
-#    force: true
-#  ignore_errors: true
-#  become: true
-- name: download adlp_dmc.bin
-  ansible.builtin.command:
-    argv:
-      - wget
-      - -r
-      - -nd
-      - -e
-      - robots=no
-      - -A
-      - "*.bin"
-      - --accept-regex
-      - "/plain/"
-      - "{{ pve_i915_sriov_dkms_adlp_dmc_url }}"
-      - -O
-      - "{{ pve_i915_sriov_dkms_adlp_dmc_dest }}"
-    creates: "{{ omit if pve_i915_sriov_dkms_force_download_adlp_dmc else pve_i915_sriov_dkms_adlp_dmc_dest }}"
-  become: true
-
-- name: ensure the git clone directory
-  ansible.builtin.file:
-    path: "{{ pve_i915_sriov_dkms_dest_dir }}"
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
-  become: true
-
-- name: git clone i915-sriov-dkms
-  ansible.builtin.git:
-    repo: "{{ pve_i915_sriov_dkms_git_repo }}"
-    dest: "{{ pve_i915_sriov_dkms_dest_dir }}"
-    version: "{{ pve_i915_sriov_dkms_git_version }}"
-    force: "{{ pve_i915_sriov_dkms_force_git_clone }}"
-  become: true
-
-- name: configure i915-sriov-dkms
-  ansible.builtin.lineinfile:
-    path: "{{ pve_i915_sriov_dkms_conf_file }}"
-    regexp: "{{ item.regexp }}"
-    line: "{{ item.line }}"
-  with_items:
-    - regexp: "^PACKAGE_NAME="
-      line: 'PACKAGE_NAME="i915-sriov-dkms"'
-    - regexp: "^PACKAGE_VERSION="
-      line: "PACKAGE_VERSION=\"{{ pve_i915_sriov_dkms_pkg_ver }}\""
-  become: true
-
-- name: ensure the patches directory
-  ansible.builtin.file:
-    path: "{{ pve_i915_sriov_dkms_patch_dir }}"
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
-  become: true
-  when: pve_i915_sriov_dkms_patches is defined and pve_i915_sriov_dkms_patches
-
-- name: copy the patch files
-  ansible.builtin.copy:
-    src: "{{ item.file }}"
-    dest: "{{ pve_i915_sriov_dkms_patch_dir }}/{{ item.file }}"
-    owner: root
-    group: root
-    mode: "0755"
-  loop: "{{ pve_i915_sriov_dkms_patches }}"
-  become: true
-  when: pve_i915_sriov_dkms_patches is defined and pve_i915_sriov_dkms_patches
-
-- name: "configure i915-sriov-dkms (patches: PATCH)"
-  ansible.builtin.lineinfile:
-    path: "{{ pve_i915_sriov_dkms_conf_file }}"
-    regexp: "^PATCH[{{ index }}]="
-    line: "PATCH[{{ index }}]=\"{{ item.file }}\""
-  loop: "{{ pve_i915_sriov_dkms_patches }}"
-  loop_control:
-    index_var: index
-  become: true
-  when: pve_i915_sriov_dkms_patches is defined and pve_i915_sriov_dkms_patches
-
-- name: "configure i915-sriov-dkms (patches: PATCH_MATCH)"
-  ansible.builtin.lineinfile:
-    path: "{{ pve_i915_sriov_dkms_conf_file }}"
-    regexp: "^PATCH_MATCH[{{ index }}]="
-    line: "PATCH_MATCH[{{ index }}]=\"{{ item.match }}\""
-  loop: "{{ pve_i915_sriov_dkms_patches }}"
-  loop_control:
-    index_var: index
-  become: true
-  when: pve_i915_sriov_dkms_patches is defined and pve_i915_sriov_dkms_patches
-
-- name: check the custom driver is already installed
-  ansible.builtin.command:
-    argv:
-      - dkms
-      - status
-      - -m
-      - i915-sriov-dkms
-      - -k
-      - "{{ pve_i915_sriov_dkms_kern_ver }}"
-  register: __dkms_status
-  changed_when: false
-  failed_when: false
-  become: true
-
-- name: check the custom driver is already installed
-  ansible.builtin.set_fact:
-    __driver_installed: "{{ __dkms_status.stdout | regex_search('installed$') != None }}"
-# $ dkms status
-# i915-sriov-dkms/6.5, 6.5.13-5-pve, x86_64: installed
-# i915-sriov-dkms/6.8, 6.5.13-6-pve, x86_64: installed (WARNING! Diff between built and installed module!)
-
-
-- name: install the custom driver
-  ansible.builtin.command:
-    argv:
-      - dkms
-      - install
-      - --force
-      - -m
-      - i915-sriov-dkms
-      - -v
-      - "{{ pve_i915_sriov_dkms_pkg_ver }}"
-  register: __dkms_result
-  changed_when: "'already installed' not in __dkms_result.stdout"
-  when: not __driver_installed or pve_i915_sriov_dkms_force_dkms_install
-  become: true
-
-# Configure the grub タスクで \g<blank> を半角スペースとして展開できるように、必要があれば無害な半角スペースを追加するタスク。
-- name: Prepare configure the grub
-  ansible.builtin.lineinfile:
-    path: "{{ pve_i915_sriov_dkms_grub_config }}"
-    regexp: '^GRUB_CMDLINE_LINUX_DEFAULT="([^ ]*) ?(.*?)"'
-    line: 'GRUB_CMDLINE_LINUX_DEFAULT="\1 \2"'
-    backrefs: true
-  become: true
-
-- name: Configure the grub
-  ansible.builtin.lineinfile:
-    path: "{{ pve_i915_sriov_dkms_grub_config }}"
-    regexp: '^GRUB_CMDLINE_LINUX_DEFAULT=(?P<is_blank>(?={{ blank_pat }}))?(?P<is_first>(?=" *{{ param_name + param_equal }}.*))?(?(is_first)|(?=.*(?P<blank> )))?" *(?(is_blank)|(?P<has_param>(?=.*{{ param_pat }}))?(?(has_param){{ update_pat }}|{{ new_pat }})) *" *'
-    # \g<new_exist>: 新規パラメータ追加時に展開される既存パラメータ。
-    # \g<upd_pre>: 既存パラメータ更新時に展開される、更新パラメータよりも前に書かれている既存パラメータ。
-    # \g<upd_suf>: 既存パラメータ更新時に展開される、更新パラメータよりも後に書かれている既存パラメータ。
-    # \g<blank>: 先頭パラメータ更新時には空文字列に、それ以外の場合の場合には半角スペースに展開される。※パラメータが指定されていない状態から一つ目のパラメータを追加するタイミングと、パラメータが一つしかない場合の挙動が若干不安定。
-    line: 'GRUB_CMDLINE_LINUX_DEFAULT="\g<new_exist>\g<upd_pre>\g<blank>{{ item.name }}{{ "=" + item.value if item.value is defined }}\g<upd_suf>"'
-    backrefs: true
   vars:
-    blank_pat: '" *"'
-    param_name: "{{ item.name | regex_escape() }}"
-    param_equal: '{{ "=" if item.value is defined }}'
-    # 対象パラメータ検出用パターン
-    param_pat: ' *(?<![a-z0-9._-]){{ param_name }}{{ "=[^ ]*" if item.value is defined }}(?![a-z0-9._-])'
-    # 既存パラメータ更新用パターン
-    update_pat: "(?P<upd_pre>.*?){{ param_pat }} *?(?P<upd_suf> ?.*?)"
-    # 新規パラメータ追加用パターン
-    new_pat: "(?P<new_exist>.*)"
-  loop: "{{ pve_i915_sriov_dkms_grub_params | list }}"
-  register: _grub_config
+    method_dependency: "{{ 'git' if pve_i915_sriov_dkms_install_method == 'git' else 'xz-utils' }}"
+  become: true
+
+- name: Configure Debian package sources
+  ansible.builtin.import_tasks: repositories.yml
+  become: true
+
+- name: Install GPU userspace tools
+  ansible.builtin.apt:
+    name: "{{ pve_i915_sriov_dkms_non_free_pkgs }}"
+    state: present
+  become: true
+
+- name: Look for packaged ADL-P firmware
+  ansible.builtin.stat:
+    path: "{{ pve_i915_sriov_dkms_adlp_dmc_dest }}{{ item }}"
+  loop: ['', '.zst', '.xz']
+  register: __pve_i915_sriov_dkms_firmware
+
+- name: Supply missing ADL-P firmware
+  when: >-
+    pve_i915_sriov_dkms_force_download_adlp_dmc | bool or
+    not (__pve_i915_sriov_dkms_firmware.results | selectattr('stat.exists') | list)
+  become: true
+  block:
+    - name: Create the firmware directory
+      ansible.builtin.file:
+        path: "{{ pve_i915_sriov_dkms_adlp_dmc_dest | dirname }}"
+        state: directory
+        mode: "0755"
+
+    - name: Download ADL-P firmware
+      ansible.builtin.get_url:
+        url: "{{ pve_i915_sriov_dkms_adlp_dmc_url }}"
+        dest: "{{ pve_i915_sriov_dkms_adlp_dmc_dest }}"
+        mode: "0644"
+        force: "{{ pve_i915_sriov_dkms_force_download_adlp_dmc }}"
+      notify:
+        - update-initramfs
+        - reboot
+
+- name: Install the selected driver source
+  ansible.builtin.include_tasks:
+    file: "{{ pve_i915_sriov_dkms_install_method }}.yml"
+    apply:
+      become: true
+
+- name: Check DKMS status for the requested release and kernel
+  ansible.builtin.command:
+    argv: "{{ ['dkms', 'status'] + __pve_i915_sriov_dkms_target_args }}"
+  register: __pve_i915_sriov_dkms_status
+  changed_when: false
+  check_mode: false
+  failed_when: __pve_i915_sriov_dkms_status.rc != 0 and not (ansible_check_mode and __pve_i915_sriov_dkms_status.rc == 2)
+  become: true
+
+# dkms install --force can reuse an existing build, even after a source change.
+- name: Rebuild cached modules when Git build inputs change
+  ansible.builtin.command:
+    argv: "{{ ['dkms', 'build', '--force'] + __pve_i915_sriov_dkms_target_args }}"
+  when:
+    - pve_i915_sriov_dkms_install_method == 'git'
+    - __pve_i915_sriov_dkms_build_changed
+    - "__pve_i915_sriov_dkms_status.stdout is search(': (built|installed)')"
+  changed_when: true
+  become: true
+
+- name: Install DKMS modules for the requested kernel
+  ansible.builtin.command:
+    argv: "{{ ['dkms', 'install', '--force'] + __pve_i915_sriov_dkms_target_args }}"
+  when: >-
+    __pve_i915_sriov_dkms_status.stdout is not search(installed_status) or
+    pve_i915_sriov_dkms_force_dkms_install | bool or
+    (pve_i915_sriov_dkms_install_method == 'git' and __pve_i915_sriov_dkms_build_changed)
+  vars:
+    # DKMS 3.0 and 3.2 spell the benign original-module annotation differently.
+    installed_status: ': installed(?: \((?:original_module exists|Original modules exist)\))?$'
+  changed_when: true
+  become: true
   notify:
-    - update-grub
     - update-initramfs
     - reboot
+
+- name: Record successfully installed Git build inputs
+  ansible.builtin.copy:
+    content: "{{ __pve_i915_sriov_dkms_build_id }}"
+    dest: "{{ pve_i915_sriov_dkms_dest_dir }}/.git/role-build-{{ pve_i915_sriov_dkms_kern_ver }}"
+    mode: "0644"
+  become: true
+  when: pve_i915_sriov_dkms_install_method == 'git' and not ansible_check_mode
+
+- name: Set host boot parameters
+  ansible.builtin.import_tasks: boot.yml
   become: true
 
 - name: Configure sysfs
@@ -276,3 +187,4 @@
     group: root
     mode: '0644'
   become: true
+  notify: reboot

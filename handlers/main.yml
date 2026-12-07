@@ -1,17 +1,26 @@
 ---
-- name: update-grub
-  ansible.builtin.command: "update-grub"
+- name: Update GRUB
+  listen: update-grub
+  ansible.builtin.command: update-grub
+  changed_when: true
+  when: pve_i915_sriov_dkms_bootloader == 'grub'
   become: true
 
-- name: update-initramfs
-  ansible.builtin.command:
-    argv:
-      - "update-initramfs"
-      - "-u"
-      - "-k"
-      - "all"
+- name: Update initramfs
+  listen: update-initramfs
+  ansible.builtin.command: update-initramfs -u -k all
+  changed_when: true
   become: true
 
-- name: reboot
+- name: Refresh systemd-boot entries
+  listen: refresh Proxmox boot configuration
+  ansible.builtin.command: proxmox-boot-tool refresh
+  changed_when: true
+  when: pve_i915_sriov_dkms_bootloader == 'systemd-boot'
+  become: true
+
+- name: Reboot the host
+  listen: reboot
   ansible.builtin.reboot:
+  when: pve_i915_sriov_dkms_reboot | bool
   become: true
