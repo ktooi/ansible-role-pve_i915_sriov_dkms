@@ -1,12 +1,26 @@
 ---
-__pve_i915_sriov_dkms_header_pkg: "pve-headers-{{ pve_i915_sriov_dkms_kern_ver }}"
+__pve_i915_sriov_dkms_header_pkg: "proxmox-headers-{{ pve_i915_sriov_dkms_kern_ver }}"
 __pve_i915_sriov_dkms_pkgs:
-  - git
   - sysfsutils
   - dkms
   - build-essential
-  - unzip
 __pve_i915_sriov_dkms_non_free_pkgs:
   - intel-media-va-driver-non-free
   - intel-gpu-tools
   - vainfo
+
+__pve_i915_sriov_dkms_apt_sources:
+  - component: non-free-firmware
+    uri: "{{ pve_i915_sriov_dkms_repo_non_free_firmware_url }}"
+    line: "{{ pve_i915_sriov_dkms_repo_non_free_firmware }}"
+  - component: non-free
+    uri: "{{ pve_i915_sriov_dkms_repo_non_free_driver_url }}"
+    line: "{{ pve_i915_sriov_dkms_repo_non_free_driver }}"
+
+__pve_i915_sriov_dkms_target_args:
+  - -m
+  - i915-sriov-dkms
+  - -v
+  - "{{ pve_i915_sriov_dkms_pkg_ver }}"
+  - -k
+  - "{{ pve_i915_sriov_dkms_kern_ver }}"
